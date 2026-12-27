@@ -1,0 +1,51 @@
+name: Munity Client
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rename and recolor
+        run: |
+          python3 - <<'EOF'
+          import pathlib, re
+          def sub(f, old, new):
+              p = pathlib.Path(f)
+              s = p.read_text()
+              out, n = re.subn(old, lambda m: new, s, flags=re.S)
+              assert n, f"{f}: pattern not found: {old}"
+              p.write_text(out)
+          sub("web/index.html", "Torch Client", "Munity Client")
+          sub("src/renderer/systems.rs", 'title: "Torch Client"', 'title: "Munity Client"')
+          # violet menu color
+          sub("src/gui/clickgui/mod.rs", r"\(0, 0, 0\.95\)", "(4, 0, 0.95)")
+          # text logo on the title screen
+          sub("src/gui/title.rs", r"pub\(crate\) fn logo\(.*?\n\}\n",
+              'pub(crate) fn logo(p: &mut Painter, vw: f32, y: f32) {\n'
+              '    p.scaled(3.5, vw / 2.0, y + 8.0, |p| {\n'
+              '        p.text_centered("MUNITY CLIENT", 0.0, 0.0, 0xC084FC, true);\n'
+              '    });\n}\n')
+          EOF
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: munity
+          target: wasm32-unknown-unknown
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm libc++-dev
+      - run: |
+          version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - env:
+          NAME: web
+        run: |
+          tools/build_web.sh --harden --features web
+          python3 tools/pack_single_html.py web-output/web/site
+          mv "$(ls dist/*.html | head -1)" dist/MunityClient.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MunityClient
+          path: dist/MunityClient.html
+          if-no-files-found: error
