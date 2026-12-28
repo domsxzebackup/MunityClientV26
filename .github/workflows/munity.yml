@@ -27,6 +27,51 @@ jobs:
               '    p.scaled(3.5, vw / 2.0, y + 8.0, |p| {\n'
               '        p.text_centered("MUNITY CLIENT", 0.0, 0.0, 0xC084FC, true);\n'
               '    });\n}\n')
+          sub("src/modules/store.rs", r"AtomicU8::new\(Mode::Blatant as u8\)", "AtomicU8::new(Mode::Legit as u8)")
+          for key, old, new in [("legit","Legit","Starter"), ("normal","Normal","Premium"), ("blatant","Blatant","Exclusive")]:
+              sub("lang/en_us/modules.json", f'"modules[.]mode[.]{key}": "{old}"', f'"modules.mode.{key}": "{new}"')
+          pathlib.Path("src/munity.rs").write_text('''use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+          static TIER: AtomicU8 = AtomicU8::new(0);
+          static JOINED: AtomicBool = AtomicBool::new(false);
+          pub fn joined() {
+              JOINED.store(true, Relaxed);
+          }
+          pub fn allowed() -> u8 {
+              if JOINED.load(Relaxed) { TIER.load(Relaxed) } else { 0 }
+          }
+          #[cfg(target_arch = "wasm32")]
+          #[wasm_bindgen::prelude::wasm_bindgen]
+          pub fn munity_set_tier(n: u8) {
+              TIER.store(n.min(2), Relaxed);
+          }
+          ''')
+          sub("src/lib.rs", "mod audio;", "mod audio;\nmod munity;")
+          sub("src/modules/store.rs", r"Mode::ALL\[self\.profile\.load\(Relaxed\) as usize\]", "Mode::ALL[self.profile.load(Relaxed).min(crate::munity::allowed()) as usize]")
+          sub("src/modules/store.rs", r"self\.allowed\[self\.profile\.load\(Relaxed\) as usize\]", "self.allowed[self.profile() as usize]")
+          sub("src/client/packets.rs", r"if let ClientboundGamePacket::Login\(p\) = packet \{", "if let ClientboundGamePacket::Login(p) = packet {\n        crate::munity::joined();")
+          sub("web/index.html", r"start_web\(assets, user, server\);", "munityMenu();\n      munityTier(user).then(munity_set_tier);\n      start_web(assets, user, server);")
+          js = r'''stored_assets_loaded, munity_set_tier } from "./torch-client.js";
+            const MU = "https://uvmmujmjfegcmurintkm.supabase.co/rest/v1/";
+            const MH = { apikey: "sb_publishable_KsdEWloZnIK5gHTMZpWsTw_vnQ5N_wh", "Content-Type": "application/json" };
+            async function munityTier(name) {
+              try {
+                const r = await fetch(MU + "munity_players?select=tier&name=eq." + encodeURIComponent(name), { headers: MH });
+                return { Premium: 1, Exclusive: 2 }[(await r.json())[0]?.tier] || 0;
+              } catch { return 0; }
+            }
+            function munityMenu() {
+              if (document.getElementById("mu")) return;
+              document.body.insertAdjacentHTML("beforeend", '<details id="mu" style="position:fixed;top:4px;right:4px;z-index:99999;background:#251a3d;color:#f3edff;padding:6px;border-radius:6px;font:14px sans-serif;max-width:280px"><summary>Munity ranks</summary><p>Premium or Exclusive, in-game money only:<br>shadowflare 10b+<br>arch.mc 500k+<br>carrot-craft 1m Skyblock or 10m Survival<br>radiantnet: ask<br>Message BlobbieMC in-game.</p><b>Owner panel</b><br><input id="mo" placeholder="Owner username"><input id="mp" type="password" placeholder="Owner password"><input id="mn" placeholder="Player name"><select id="ma"><option value="offline">Offline</option><option value="microsoft">Microsoft</option></select><select id="mt"><option>Starter</option><option>Premium</option><option>Exclusive</option></select><button id="mb">Give rank</button><p id="mm"></p></details>');
+              const $ = (id) => document.getElementById(id);
+              for (const t of ["keydown", "keyup", "mousedown", "mouseup", "click"]) $("mu").addEventListener(t, (e) => e.stopPropagation());
+              $("mb").onclick = async () => {
+                if ($("mo").value !== "BlobbieMC") return ($("mm").textContent = "Wrong owner username.");
+                const body = { code: $("mp").value, p_name: $("mn").value.trim(), p_account: $("ma").value, p_tier: $("mt").value };
+                const r = await fetch(MU + "rpc/munity_save", { method: "POST", headers: MH, body: JSON.stringify(body) });
+                $("mm").textContent = r.ok ? "Saved. They need to reload the game." : "Not saved: " + (await r.json()).message;
+              };
+            }'''
+          sub("web/index.html", r'stored_assets_loaded \} from "\./torch-client\.js";', js)
           EOF
       - uses: ./.github/actions/setup
         with:
