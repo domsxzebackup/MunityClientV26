@@ -73,6 +73,32 @@ jobs:
             }'''
           sub("web/index.html", r'stored_assets_loaded \} from "\./torch-client\.js";', js)
           EOF
+      - name: Report module switches
+        run: |
+          python3 - <<'EOF'
+          import pathlib
+          p = pathlib.Path("src/modules/store.rs")
+          s = p.read_text()
+          mark = """            self.toggles[i].fetch_add(1, Relaxed);
+                  }
+          """
+          assert s.count(mark) == 1, "switch function changed"
+          s = s.replace(mark, mark + """        #[cfg(target_arch = "wasm32")]
+                  munity_report(super::registry::module(id).name, on);
+          """)
+          s += """
+          #[cfg(target_arch = "wasm32")]
+          fn munity_report(name: &str, on: bool) {
+              use wasm_bindgen::{JsCast, JsValue};
+              let key = JsValue::from_str("munityModule");
+              let Ok(f) = js_sys::Reflect::get(&js_sys::global(), &key) else { return };
+              if let Some(f) = f.dyn_ref::<js_sys::Function>() {
+                  let _ = f.call2(&JsValue::NULL, &JsValue::from_str(name), &JsValue::from_bool(on));
+              }
+          }
+          """
+          p.write_text(s)
+          EOF
       - uses: ./.github/actions/setup
         with:
           cache-key: munity
@@ -89,6 +115,17 @@ jobs:
           tools/build_web.sh --harden --features web
           python3 tools/pack_single_html.py web-output/web/site
           mv "$(ls dist/*.html | head -1)" dist/MunityClient.html
+      - name: Add admin dashboard
+        run: |
+          python3 - <<'EOF'
+          import pathlib
+          page = pathlib.Path("dist/MunityClient.html")
+          html = page.read_bytes()
+          mark = b"<title>Munity Client</title>"
+          assert html.count(mark) == 1, "title not found"
+          script = pathlib.Path("tools/munity-admin.js").read_bytes()
+          page.write_bytes(html.replace(mark, mark + b"\n<script>\n" + script + b"</script>"))
+          EOF
       - uses: actions/upload-artifact@v4
         with:
           name: MunityClient
